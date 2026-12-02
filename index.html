@@ -40,6 +40,20 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:1
 .header-title{font-size:13px;color:var(--text2);font-weight:500}
 .header-right{margin-left:auto;display:flex;align-items:center;gap:8px}
 .header-version{font-size:10px;color:var(--text3)}
+.show-m{display:none}
+@media(max-width:600px){
+  .hide-m{display:none!important}
+  .show-m{display:inline}
+  .header-inner{padding:0 10px}
+  .header-logo{width:34px;height:34px}
+  .header-brand,.header-divider,.header-version{display:none}
+  .header-title{flex:1;min-width:0;margin-left:8px;font-size:12px;font-weight:600;line-height:1.2;color:var(--navy,#252868)}
+  .header-right{gap:5px;flex-shrink:0;margin-left:6px}
+  .header-right .btn-outline{padding:6px 9px;white-space:nowrap}
+  .app{padding:16px 12px 60px}
+  .tabs{-webkit-overflow-scrolling:touch}
+  .tab{white-space:nowrap;font-size:12px!important;padding:8px 10px!important}
+}
 
 .app{max-width:960px;margin:0 auto;padding:24px 20px 60px}
 
@@ -2849,9 +2863,9 @@ function App(){
       <span className="header-title">Система заявок на заходи</span>
       <div className="header-right">
         <span className="header-version">v3.0</span>
-        {view!=="settings"&&<button className="btn-outline"style={{fontSize:11}}onClick={()=>setView("settings")}>⚙ Налаштування</button>}
-        {view!=="list"&&<button className="btn-outline"style={{fontSize:11}}onClick={()=>setView("list")}>← До списку</button>}
-        {authEmail&&<span style={{fontSize:11,color:"var(--text2)",marginLeft:4}}title={authEmail}>{authEmail.split("@")[0]}</span>}
+        {view!=="settings"&&<button className="btn-outline"style={{fontSize:11}}onClick={()=>setView("settings")}title="Налаштування">⚙<span className="hide-m"> Налаштування</span></button>}
+        {view!=="list"&&<button className="btn-outline"style={{fontSize:11}}onClick={()=>setView("list")}>← <span className="hide-m">До списку</span><span className="show-m">Список</span></button>}
+        {authEmail&&<span className="hide-m"style={{fontSize:11,color:"var(--text2)",marginLeft:4}}title={authEmail}>{authEmail.split("@")[0]}</span>}
         {authEmail&&<button className="btn-outline"style={{fontSize:11}}onClick={handleLogout}title="Вийти">⏻</button>}
       </div>
     </div>
@@ -3213,9 +3227,9 @@ function App(){
 
   const tabs=[
     {id:"form",l:"Заявка"},
-    {id:"budget",l:`Бюджет (~${Math.round(budget.total/1000)}k грн)`},
-    ...(ev.taskDraft?.length?[{id:"draft",l:`✏️ Редагування задач (${ev.taskDraft.length})`}]:[]),
     {id:"checklist",l:`Чеклист${clTotal?` ${clDone}/${clTotal}${clOverdue>0?` ⚠${clOverdue}`:""}`:""}`},
+    ...(ev.taskDraft?.length?[{id:"draft",l:`✏️ Редагування задач (${ev.taskDraft.length})`}]:[]),
+    {id:"budget",l:`Бюджет (~${Math.round(budget.total/1000)}k грн)`},
     ...(clTotal>0?[{id:"gantt",l:"📊 Діаграма"}]:[]),
     {id:"tasks",l:"Розсилка задач"},
     {id:"summary",l:`📝 Підсумки${(()=>{const s=ev.summary;const c=s?.comments?.length||0;return c?` ${c}`:"";})()}`},

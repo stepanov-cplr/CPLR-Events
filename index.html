@@ -594,8 +594,10 @@ function RegistryModal({evs,costs,donor,q,who,apiUrl,onClose}){
         Короткий файл: один рядок — один захід (дати, назва, тип, місто, донор, відповідальні, бюджет) і окремий аркуш зі статтями бюджету. Для звітів донорам і річних звітів.</div>
       {(donor||(q||"").trim())&&<div style={{fontSize:12,marginBottom:12,padding:"8px 10px",background:"var(--bg)",borderRadius:"var(--radius)"}}>
         Враховано фільтр зі списку: {donor&&<>донор <b>«{donor}»</b></>}{donor&&(q||"").trim()?", ":""}{(q||"").trim()&&<>пошук <b>«{q.trim()}»</b></>}</div>}
+      <div style={{fontSize:12,marginBottom:12,padding:"8px 10px",background:"var(--bg)",borderRadius:"var(--radius)",lineHeight:1.5}}>
+        💡 Період можна не вказувати — тоді у файл потраплять <b>усі активні й архівні заходи</b>. Вкажіть дати, якщо потрібні заходи лише за певний час.</div>
       <div style={{display:"flex",gap:10,marginBottom:8}}>
-        <div style={{flex:1}}><label style={lbl}>Захід відбувся від</label><DateField value={from}onCommit={setFrom}style={inp}/></div>
+        <div style={{flex:1}}><label style={lbl}>Період (необов'язково): від</label><DateField value={from}onCommit={setFrom}style={inp}/></div>
         <div style={{flex:1}}><label style={lbl}>до</label><DateField value={to}onCommit={setTo}style={inp}/></div>
       </div>
       <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>

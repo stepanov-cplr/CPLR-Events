@@ -475,6 +475,147 @@ function escHtml(v){return String(v==null?"":v).replace(/&/g,"&amp;").replace(/<
 // Повне очищення локальних даних системи (вихід, відмова доступу)
 function clearLocalData(){try{Object.keys(localStorage).filter(k=>k.startsWith("cppr_")).forEach(k=>localStorage.removeItem(k));}catch(e){}}
 
+// ══ РЕЄСТР ЗАХОДІВ (Excel) ══════════════════════════════
+// Короткий файл «один рядок = один захід» для звітів донорам і річних звітів.
+// Формується в браузері (SheetJS підвантажується лише при першому вивантаженні).
+const XLSX_URL="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+function loadXLSX(){
+  if(window.XLSX)return Promise.resolve(window.XLSX);
+  if(!window.__xlsxP)window.__xlsxP=new Promise((res,rej)=>{
+    const s=document.createElement("script");s.src=XLSX_URL;
+    s.onload=()=>window.XLSX?res(window.XLSX):rej(new Error("XLSX"));
+    s.onerror=()=>{window.__xlsxP=null;rej(new Error("XLSX"));};
+    document.head.appendChild(s);});
+  return window.__xlsxP;
+}
+const REG_STATUSES=["approved","review","done"]; // без чернеток і скасованих (галочка додає їх)
+const regNorm=v=>String(v||"").toLowerCase().replace(/[.…]+$/,"").replace(/\s+/g," ").trim();
+const regAmt=v=>{const n=parseFloat(String(v??"").replace(/\s/g,"").replace(",","."));return isNaN(n)?0:n;};
+const regDonors=ev=>((ev.form&&ev.form.donors)||[]).filter(d=>d!=="Без донора");
+const regYmd=v=>{const s=String(v||"").slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(s)?s:"";};
+const regDmy=s=>s?s.slice(8,10)+"."+s.slice(5,7)+"."+s.slice(0,4):"";
+// Дата як справжня дата Excel (число днів), без залежності від часового поясу
+const regDateCell=s=>{if(!s)return"";return{t:"n",v:Date.UTC(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10))/86400000+25569,z:"dd.mm.yyyy"};};
+// Відбір заходів: донор і пошук — як на головній; період — за датою початку заходу
+function regFilter(evs,o){
+  const q=regNorm(o.q);
+  return (evs||[]).filter(ev=>{
+    const f=ev.form||{};
+    if(!o.all&&REG_STATUSES.indexOf(ev.status)<0)return false;
+    if(o.donor){const d=regDonors(ev);if(o.donor==="Без донора"?d.length>0:d.indexOf(o.donor)<0)return false;}
+    if(q&&!regNorm(f.eventName).includes(q))return false;
+    if(o.from||o.to){const s=regYmd(f.eventDate);if(!s)return false;if(o.from&&s<o.from)return false;if(o.to&&s>o.to)return false;}
+    return true;
+  }).sort((a,b)=>(regYmd(a.form&&a.form.eventDate)||"9999").localeCompare(regYmd(b.form&&b.form.eventDate)||"9999"));
+}
+const REG_COLS=[["Дата початку",12],["Дата закінчення",12],["Назва заходу",50],["Тип",20],["Формат",12],["Місто",14],["Локація",28],["Тривалість",18],
+  ["Донор(и)",24],["Співорганізатори",28],["Керівник проєкту",22],["Відповідальний експерт",22],["Координатор",22],["Комунікаційний менеджер",22],
+  ["Бюджет, прогноз (грн)",14],["Бюджет, факт (грн)",14],["Статус",14],["ID заходу",16]];
+const REG_BUDGET_COLS=[["ID заходу",16],["Дата початку",12],["Назва заходу",50],["Донор(и)",24],["Стаття",36],["План (грн)",12],["Факт (грн)",12],["Коментар",40]];
+function buildRegistry(list,costs,meta){
+  const events=[REG_COLS.map(c=>c[0])],budget=[REG_BUDGET_COLS.map(c=>c[0])];
+  (list||[]).forEach(ev=>{
+    const f=ev.form||{};const start=regYmd(f.eventDate),end=regYmd(f.eventDateEnd);
+    const fb=((ev.summary&&ev.summary.finalBudget)||[]);
+    const factRows=fb.filter(r=>String(r.fact??"").trim()!=="");
+    let plan=0;try{plan=calcBudget(f,costs).total||0;}catch(e){}
+    const donors=regDonors(ev).join(", ");
+    events.push([
+      regDateCell(start),regDateCell(end&&end!==start?end:""),f.eventName||"",
+      f.eventType==="Інше"?(f.eventTypeCustom||"Інше"):(f.eventType||""),f.eventFormat||"",f.city||"",
+      f.eventFormat==="Онлайн"?"":(f.venueCustom||f.venueType||""),
+      (f.duration||"")+(f.durationHours?" ("+f.durationHours+" год)":""),
+      donors,f.coOrganizers||"",f.head||"",f.expertName||"",f.coordinator||"",f.commManager||"",
+      plan>0?Math.round(plan):"",factRows.length?Math.round(factRows.reduce((a,r)=>a+regAmt(r.fact),0)):"",
+      SL[ev.status]||ev.status||"",String(ev.id||"")
+    ]);
+    fb.filter(r=>(r.article&&String(r.article).trim())||String(r.plan??"").trim()!==""||String(r.fact??"").trim()!=="").forEach(r=>{
+      budget.push([String(ev.id||""),regDateCell(start),f.eventName||"",donors,r.article||"",
+        String(r.plan??"").trim()===""?"":regAmt(r.plan),String(r.fact??"").trim()===""?"":regAmt(r.fact),r.note||""]);
+    });
+  });
+  const m=meta||{};
+  const info=[["Реєстр заходів ЦППР"],[],
+    ["Сформовано",m.when||""],["Хто сформував",m.who||""],["Заходів у файлі",(list||[]).length],
+    ["Донор",m.donor||"усі"],["Пошук за назвою",m.q||"—"],
+    ["Період (дата початку заходу)",(m.from||m.to)?((m.from?regDmy(m.from):"…")+" – "+(m.to?regDmy(m.to):"…")):"увесь час"],
+    ["Статуси",m.all?"усі, включно з чернетками і скасованими":"затверджено, на розгляді, архів"],[],
+    ["Пояснення"],
+    ["Бюджет, прогноз","Автоматичний кошторис за даними заявки (як у вкладці «Бюджет»)."],
+    ["Бюджет, факт","Сума фактичних витрат із вкладки «Підсумки». Порожньо — факт не внесено."],
+    ["Аркуш «Бюджет»","Статті остаточного бюджету з «Підсумків»; зв'язок із заходом — за «ID заходу»."],
+    ["Чого тут немає","Кількості та складу учасників, результатів заходу — це у змістовних звітах про захід."]];
+  return{events,budget,info};
+}
+function registryWorkbook(XLSX,reg){
+  const wb=XLSX.utils.book_new();
+  const mk=(aoa,cols)=>{const ws=XLSX.utils.aoa_to_sheet(aoa);
+    if(cols){ws["!cols"]=cols.map(c=>({wch:c[1]}));ws["!autofilter"]={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(aoa.length-1,0),c:cols.length-1}})};}
+    return ws;};
+  XLSX.utils.book_append_sheet(wb,mk(reg.events,REG_COLS),"Заходи");
+  XLSX.utils.book_append_sheet(wb,mk(reg.budget,REG_BUDGET_COLS),"Бюджет");
+  const wi=mk(reg.info,null);wi["!cols"]=[{wch:32},{wch:80}];
+  XLSX.utils.book_append_sheet(wb,wi,"Про файл");
+  return wb;
+}
+function RegistryModal({evs,costs,donor,q,who,apiUrl,onClose}){
+  const[from,setFrom]=React.useState("");const[to,setTo]=React.useState("");
+  const[all,setAll]=React.useState(false);const[busy,setBusy]=React.useState(false);
+  const opts={donor,q,from,to,all};
+  const list=regFilter(evs,opts);
+  const y=new Date().getFullYear();
+  const setYear=n=>{setFrom(n+"-01-01");setTo(n+"-12-31");};
+  const badRange=!!(from&&to&&from>to);
+  const download=async()=>{
+    if(busy||!list.length||badRange)return;
+    setBusy(true);
+    try{
+      const XLSX=await loadXLSX();
+      const now=new Date();const p=n=>String(n).padStart(2,"0");
+      const today=now.getFullYear()+"-"+p(now.getMonth()+1)+"-"+p(now.getDate());
+      const reg=buildRegistry(list,costs,{when:regDmy(today)+" "+p(now.getHours())+":"+p(now.getMinutes()),who,donor,q:(q||"").trim(),from,to,all});
+      XLSX.writeFile(registryWorkbook(XLSX,reg),"Реєстр_заходів_ЦППР_"+today+".xlsx");
+      // Запис у «Журнал змін»: хто і що вивантажив. Збій запису не заважає вивантаженню.
+      sheetsPost(apiUrl,"logExport",{count:list.length,donor:donor||"",q:(q||"").trim(),from,to,all}).catch(()=>{});
+      showToast("✓ Файл сформовано: заходів — "+list.length);
+      onClose();
+    }catch(e){
+      console.error(e);
+      showToast("Не вдалося сформувати файл. Перевірте інтернет і спробуйте ще раз");
+      setBusy(false);
+    }
+  };
+  const lbl={fontSize:11,fontWeight:600,color:"var(--text2)",marginBottom:4,display:"block"};
+  const inp={fontSize:13,padding:"6px 10px",width:"100%"};
+  return<div className="modal-overlay"onClick={onClose}>
+    <div className="modal"onClick={e=>e.stopPropagation()}>
+      <div className="modal-title">📥 Реєстр заходів (Excel)</div>
+      <div style={{fontSize:12,color:"var(--text2)",marginBottom:14,lineHeight:1.5}}>
+        Короткий файл: один рядок — один захід (дати, назва, тип, місто, донор, відповідальні, бюджет) і окремий аркуш зі статтями бюджету. Для звітів донорам і річних звітів.</div>
+      {(donor||(q||"").trim())&&<div style={{fontSize:12,marginBottom:12,padding:"8px 10px",background:"var(--bg)",borderRadius:"var(--radius)"}}>
+        Враховано фільтр зі списку: {donor&&<>донор <b>«{donor}»</b></>}{donor&&(q||"").trim()?", ":""}{(q||"").trim()&&<>пошук <b>«{q.trim()}»</b></>}</div>}
+      <div style={{display:"flex",gap:10,marginBottom:8}}>
+        <div style={{flex:1}}><label style={lbl}>Захід відбувся від</label><DateField value={from}onCommit={setFrom}style={inp}/></div>
+        <div style={{flex:1}}><label style={lbl}>до</label><DateField value={to}onCommit={setTo}style={inp}/></div>
+      </div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>
+        <button className="btn-outline"style={{fontSize:11,padding:"4px 10px"}}onClick={()=>setYear(y)}>{y} рік</button>
+        <button className="btn-outline"style={{fontSize:11,padding:"4px 10px"}}onClick={()=>setYear(y-1)}>{y-1} рік</button>
+        <button className="btn-outline"style={{fontSize:11,padding:"4px 10px"}}onClick={()=>{setFrom("");setTo("");}}>Увесь час</button>
+      </div>
+      <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,marginBottom:14,cursor:"pointer"}}>
+        <input type="checkbox"checked={all}onChange={e=>setAll(e.target.checked)}style={{width:"auto"}}/>
+        Включити також чернетки і скасовані</label>
+      <div style={{fontSize:13,marginBottom:6}}>{badRange?<span style={{color:"#DC2626"}}>Дата «від» пізніша за дату «до»</span>:<>Заходів у файлі: <b>{list.length}</b></>}</div>
+      <div style={{fontSize:11,color:"var(--text2)",marginBottom:16}}>Вивантаження записується в журнал (хто і коли).</div>
+      <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
+        <button className="btn-outline"onClick={onClose}>Скасувати</button>
+        <button className="btn-primary"disabled={busy||!list.length||badRange}onClick={download}>{busy?"Формуємо…":"📥 Завантажити Excel"}</button>
+      </div>
+    </div>
+  </div>;
+}
+
 function showToast(msg,type="info"){
   const t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");
   clearTimeout(window.__toastT);window.__toastT=setTimeout(()=>t.classList.remove("show"),Math.max(2800,String(msg).length*65));
@@ -2116,6 +2257,7 @@ function App(){
   const [showDeleted,setShowDeleted]=useState(false);
   const [donorFilter,setDonorFilter]=useState(""); // фільтр списку заявок за донором ("" = усі)
   const [searchQuery,setSearchQuery]=useState(""); // пошук заявок за назвою
+  const [regOpen,setRegOpen]=useState(false); // вікно «Реєстр заходів (Excel)»
   const [draftNewTask,setDraftNewTask]=useState(null); // {g,t,who,d} коли відкрита форма додавання в чернетці
   const [tab,setTab]=useState("form");
   const [showDocModal,setShowDocModal]=useState(false);
@@ -2920,8 +3062,12 @@ function App(){
           <div style={{fontSize:18,fontWeight:700,color:"var(--text)"}}>Заявки на заходи</div>
           <div style={{fontSize:12,color:"var(--text2)",marginTop:2}}>{evs.length} заявок у системі</div>
         </div>
-        <button className="btn-primary"onClick={createNew}>+ Нова заявка</button>
+        <div style={{display:"flex",gap:8,alignItems:"center",flexShrink:0}}>
+          {evs.length>0&&<button className="btn-outline"style={{fontSize:12}}title="Короткий файл Excel з основною інформацією про заходи"onClick={()=>setRegOpen(true)}>📥 <span className="hide-m">Реєстр (Excel)</span><span className="show-m">Excel</span></button>}
+          <button className="btn-primary"onClick={createNew}>+ Нова заявка</button>
+        </div>
       </div>
+      {regOpen&&<RegistryModal evs={evs}costs={costs}donor={donorFilter}q={searchQuery}who={authName||authEmail||""}apiUrl={config.sheetsApiUrl}onClose={()=>setRegOpen(false)}/>}
       {evs.length>0&&<div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:20}}>
         <input type="text"value={searchQuery}onChange={e=>setSearchQuery(e.target.value)}placeholder="🔍 Пошук за назвою заходу…"
           style={{flex:"1 1 240px",maxWidth:360,fontSize:12,padding:"6px 10px"}}/>
